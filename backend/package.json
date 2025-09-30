@@ -1,5 +1,5 @@
 {
-  "name": "intervue-poll-backend",
+  "name": "backend",
   "version": "1.0.0",
   "description": "Live Polling System Backend",
   "main": "server.js",

@@ -12,17 +12,21 @@ const app = express();
 const server = http.createServer(app);
 
 // Middleware
-app.use(cors());
+app.use(cors({
+  origin: process.env.FRONTEND_URL || "*",
+  credentials: true
+}));
 app.use(express.json());
 
 // Connect to database
 connectDB();
 
-// Socket.IO setup
+// Socket.IO setup with environment-based CORS
 const io = socketIo(server, {
   cors: {
-    origin: "*",
+    origin: process.env.FRONTEND_URL || "*",
     methods: ["GET", "POST"],
+    credentials: true
   },
 });
 
@@ -34,7 +38,11 @@ let chatMessages = [];
 
 // API Routes
 app.get("/", (req, res) => {
-  res.json({ message: "Intervue Poll System API" });
+  res.json({ 
+    message: "Intervue Poll System API",
+    status: "running",
+    environment: process.env.NODE_ENV || "development"
+  });
 });
 
 app.use("/", apiRoutes);
@@ -71,17 +79,13 @@ io.on("connection", (socket) => {
       createdAt: new Date(),
     };
 
-    // Reset votes for new poll
     votes = {};
 
-    // Check if MongoDB is connected
     if (Poll && require("mongoose").connection.readyState === 1) {
       try {
-        // Save to MongoDB and let it generate the _id
         const newPoll = new Poll(pollDocument);
         await newPoll.save();
         
-        // Use the MongoDB-generated ID
         currentPoll = {
           _id: newPoll._id.toString(),
           ...pollDocument
@@ -90,7 +94,6 @@ io.on("connection", (socket) => {
         console.log("Poll saved to database with ID:", currentPoll._id);
       } catch (error) {
         console.error("Error saving poll:", error);
-        // Fallback to in-memory if database save fails
         currentPoll = {
           _id: Date.now().toString(),
           ...pollDocument
@@ -98,7 +101,6 @@ io.on("connection", (socket) => {
         pollHistory.push({ ...currentPoll });
       }
     } else {
-      // Use in-memory storage with timestamp ID
       currentPoll = {
         _id: Date.now().toString(),
         ...pollDocument
@@ -111,7 +113,6 @@ io.on("connection", (socket) => {
   });
 
   socket.on("submitAnswer", async ({ username, option, pollId }) => {
-    // Update in-memory votes
     if (!votes[option]) {
       votes[option] = 0;
     }
@@ -119,37 +120,27 @@ io.on("connection", (socket) => {
 
     console.log("Vote received:", { username, option, pollId, currentVotes: votes });
 
-    // Check if MongoDB is connected
     if (Poll && require("mongoose").connection.readyState === 1) {
       try {
-        // Update the poll's votes in the database
         const updatedPoll = await Poll.findByIdAndUpdate(
           pollId,
-          { 
-            $set: { votes: votes }
-          },
+          { $set: { votes: votes } },
           { new: true }
         );
         
         if (updatedPoll) {
           console.log("Poll votes updated in database:", updatedPoll.votes);
-        } else {
-          console.log("Poll not found in database, using in-memory storage");
         }
       } catch (error) {
         console.error("Error updating poll votes:", error);
-        // Continue anyway - votes are still tracked in memory
       }
     } else {
-      // Update in-memory storage
       const pollIndex = pollHistory.findIndex((p) => p._id === pollId);
       if (pollIndex !== -1) {
         pollHistory[pollIndex].votes = { ...votes };
-        console.log("Poll votes updated in memory:", pollHistory[pollIndex].votes);
       }
     }
 
-    // Broadcast updated votes to all clients
     io.emit("pollResults", votes);
   });
 
@@ -165,4 +156,6 @@ app.use(errorHandler);
 const PORT = process.env.PORT || 5000;
 server.listen(PORT, () => {
   console.log(`Server running on port ${PORT}`);
+  console.log(`Environment: ${process.env.NODE_ENV || 'development'}`);
+  console.log(`CORS origin: ${process.env.FRONTEND_URL || '*'}`);
 });
